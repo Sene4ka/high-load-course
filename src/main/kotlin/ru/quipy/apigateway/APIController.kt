@@ -119,7 +119,7 @@ private val inputRateLimiter = SlidingWindowRateLimiter(
 
 // тест #2 / #3
 private val inputRateLimiter = TokenBucketRateLimiter(
-    rate = 11,
+    rate = 100,
     bucketMaxCapacity = 150,
     window = 1,
     timeUnit = TimeUnit.SECONDS
