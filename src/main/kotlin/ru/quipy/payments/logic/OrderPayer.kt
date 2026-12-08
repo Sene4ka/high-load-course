@@ -30,6 +30,9 @@ class OrderPayer {
     private lateinit var paymentService: PaymentService
 
     @Autowired
+    private lateinit var paymentMetrics: PaymentMetrics
+
+    @Autowired
     private lateinit var meterRegistry: MeterRegistry
 
     @PostConstruct
@@ -40,28 +43,43 @@ class OrderPayer {
     }
 
     private val paymentExecutor = ThreadPoolExecutor(
-        50,
-        50,
+        200,
+        200,
         0L,
         TimeUnit.MILLISECONDS,
-        LinkedBlockingQueue(200), // 32
+        LinkedBlockingQueue(2048),
         NamedThreadFactory("payment-submission-executor"),
         ThreadPoolExecutor.AbortPolicy() //CallerBlockingRejectedExecutionHandler()
     )
 
     fun processPayment(orderId: UUID, amount: Int, paymentId: UUID, deadline: Long): Long {
         val createdAt = System.currentTimeMillis()
+        val enqueuedAtNanos = System.nanoTime()
         paymentExecutor.submit {
-            val createdEvent = paymentESService.create {
-                it.create(
-                    paymentId,
-                    orderId,
-                    amount
-                )
+            try {
+                paymentMetrics.recordQueueWait(enqueuedAtNanos)
+                paymentMetrics.timeAggregateCreate {
+                    paymentESService.create {
+                        it.create(paymentId, orderId, amount)
+                    }
+                }
+            } catch (e: Exception) {
+                logger.error("Payment $paymentId create failed", e)
+                return@submit
             }
-            logger.trace("Payment ${createdEvent.paymentId} for order $orderId created.")
 
-            paymentService.submitPaymentRequest(paymentId, amount, createdAt, deadline)
+            try {
+                paymentService.submitPaymentRequest(paymentId, amount, createdAt, deadline)
+            } catch (e: Exception) {
+                logger.error("Payment $paymentId submit failed", e)
+                try {
+                    paymentESService.update(paymentId) {
+                        it.logProcessing(false, now(), UUID.randomUUID(), reason = "submit_failed")
+                    }
+                } catch (e2: Exception) {
+                    logger.error("Could not log failure for $paymentId", e2)
+                }
+            }
         }
         return createdAt
     }

@@ -6,7 +6,10 @@ import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import ru.quipy.core.EventSourcingProperties
 import ru.quipy.core.EventSourcingService
+import ru.quipy.database.EventStore
+import ru.quipy.mapper.EventMapper
 import ru.quipy.payments.api.PaymentAggregate
 import ru.quipy.payments.logic.*
 import java.net.URI
@@ -39,6 +42,9 @@ class PaymentAccountsConfig {
     fun accountAdapters(
         paymentService: EventSourcingService<UUID, PaymentAggregate, PaymentAggregateState>,
         paymentMetrics: PaymentMetrics,
+        eventStore: EventStore,
+        eventMapper: EventMapper,
+        eventSourcingProperties: EventSourcingProperties,
     ): List<PaymentExternalSystemAdapter> {
         val request = HttpRequest.newBuilder()
             .uri(URI("http://${paymentProviderHostPort}/external/accounts?serviceName=$serviceName&token=$token"))
@@ -48,21 +54,26 @@ class PaymentAccountsConfig {
         val resp = javaClient.send(request, HttpResponse.BodyHandlers.ofString())
 
         println("\nPayment accounts list:")
-        return mapper.readValue<List<PaymentAccountProperties>>(
+        val accounts = mapper.readValue<List<PaymentAccountProperties>>(
             resp.body(),
             mapper.typeFactory.constructCollectionType(List::class.java, PaymentAccountProperties::class.java)
         )
             .filter { it.accountName in allowedAccounts }
             .map { it.copy(enabled = true) }
             .onEach(::println)
-            .map {
-                PaymentExternalSystemAdapterImpl(
-                    it,
-                    paymentService,
-                    paymentProviderHostPort,
-                    token,
-                    paymentMetrics,
-                )
-            }
+        val appendResultDirectly = accounts.size == 1 &&
+            !eventSourcingProperties.sagasEnabled && !eventSourcingProperties.snapshotsEnabled
+        return accounts.map { account ->
+            PaymentExternalSystemAdapterImpl(
+                account,
+                paymentService,
+                paymentProviderHostPort,
+                token,
+                paymentMetrics,
+                eventStore,
+                eventMapper,
+                appendResultDirectly = appendResultDirectly,
+            )
+        }
     }
 }
