@@ -67,38 +67,40 @@ class APIController {
     }
 
     @PostMapping("/orders/{orderId}/payment")
-    fun payOrder(@PathVariable orderId: UUID, @RequestParam deadline: Long): ResponseEntity<PaymentSubmissionDto> {
-
-        if (!inputRateLimiter.tick()) {
-            paymentMetrics.rejected()
-
-            val retryAt = System.currentTimeMillis() + 1000
-            logger.warn("Rejecting payment for order $orderId: input rate limit, retry after $retryAt")
-
-            return ResponseEntity
-                .status(HttpStatus.TOO_MANY_REQUESTS)
-                .header("Retry-After", retryAt.toString())
-                .build()
-        }
-
-        paymentMetrics.submitted()
-
+    fun payOrder(
+        @PathVariable orderId: UUID,
+        @RequestParam deadline: Long,
+    ): ResponseEntity<PaymentSubmissionDto> {
         val paymentId = UUID.randomUUID()
+
         val order = orderRepository.findById(orderId)?.let {
-            orderRepository.save(it.copy(status = OrderStatus.PAYMENT_IN_PROGRESS))
+            orderRepository.save(
+                it.copy(status = OrderStatus.PAYMENT_IN_PROGRESS)
+            )
             it
         } ?: throw IllegalArgumentException("No such order $orderId")
 
-        //val createdAt = orderPayer.processPayment(orderId, order.price, paymentId, deadline)
-        //return ResponseEntity.ok(PaymentSubmissionDto(createdAt, paymentId))
         return try {
-            val createdAt = orderPayer.processPayment(orderId, order.price, paymentId, deadline)
-            ResponseEntity.ok(PaymentSubmissionDto(createdAt, paymentId))
+            val createdAt = orderPayer.processPayment(
+                orderId,
+                order.price,
+                paymentId,
+                deadline,
+            )
+
+            paymentMetrics.submitted()
+
+            ResponseEntity.ok(
+                PaymentSubmissionDto(createdAt, paymentId)
+            )
         } catch (e: RejectedExecutionException) {
-            paymentMetrics.rejected()
-            val retryAt = System.currentTimeMillis() + 2000
+            paymentMetrics.rejected("executor_full")
+
             ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                .header("Retry-After", retryAt.toString())
+                .header(
+                    "Retry-After",
+                    (System.currentTimeMillis() + 2000).toString(),
+                )
                 .build()
         }
     }
@@ -109,18 +111,9 @@ class APIController {
     )
 }
 
-/*
-// тест #1
-private val inputRateLimiter = SlidingWindowRateLimiter(
-    rate = 11,
-    window = Duration.ofSeconds(1),
-)
-*/
-
-// тест #2 / #3
 private val inputRateLimiter = TokenBucketRateLimiter(
-    rate = 100,
-    bucketMaxCapacity = 150,
+    rate = 1000,
+    bucketMaxCapacity = 2000,
     window = 1,
     timeUnit = TimeUnit.SECONDS
 )

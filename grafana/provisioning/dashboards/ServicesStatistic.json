@@ -684,10 +684,18 @@
             {
               "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
               "editorMode": "code",
-              "expr": "rate(payment_flow_total[30s])",
+              "expr": "sum by (stage, outcome) (rate(payment_flow_total{outcome!=\"rejected\"}[30s]))",
               "legendFormat": "{{stage}} - {{outcome}}",
               "range": true,
               "refId": "A"
+            },
+            {
+              "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+              "editorMode": "code",
+              "expr": "sum by (reason) (rate(payment_flow_total{stage=\"submit\",outcome=\"rejected\"}[30s]))",
+              "legendFormat": "submit - rejected - {{reason}}",
+              "range": true,
+              "refId": "B"
             }
           ],
           "title": "Payment flow (submitted vs processed)",
@@ -722,6 +730,40 @@
             }
           ],
           "title": "Payment executor queue size",
+          "type": "timeseries"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "description": "P95 for the queue wait, aggregate creation and submission event write before the provider call.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": { "drawStyle": "line", "lineWidth": 2 },
+              "unit": "s"
+            },
+            "overrides": []
+          },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 290 },
+          "id": 208,
+          "options": {
+            "legend": {
+              "calcs": ["lastNotNull", "max"],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": { "mode": "multi", "sort": "desc" }
+          },
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+              "editorMode": "code",
+              "expr": "histogram_quantile(0.95, sum by (le, stage) (rate(payment_submission_stage_duration_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "{{stage}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Payment submission stages (p95)",
           "type": "timeseries"
         },
         {
@@ -955,6 +997,68 @@
           ],
           "title": "Retries summary (whole range)",
           "type": "stat"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "description": "Time remaining when a payment first enters attemptAsync. An already expired deadline is recorded as zero.",
+          "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 324 },
+          "id": 209,
+          "options": {
+            "legend": { "calcs": ["lastNotNull", "min"], "displayMode": "table", "placement": "bottom", "showLegend": true },
+            "tooltip": { "mode": "multi" }
+          },
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+              "editorMode": "code",
+              "expr": "histogram_quantile(0.05, sum by (le) (rate(payment_first_attempt_deadline_remaining_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "p05",
+              "range": true,
+              "refId": "A"
+            },
+            {
+              "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+              "editorMode": "code",
+              "expr": "histogram_quantile(0.50, sum by (le) (rate(payment_first_attempt_deadline_remaining_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "p50",
+              "range": true,
+              "refId": "B"
+            }
+          ],
+          "title": "Payment deadline remaining at first attempt (p05/p50)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+          "description": "Admission wait before sendAsync (or before abandoning the attempt), and wait from HTTP completion to the start of completion processing.",
+          "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 324 },
+          "id": 210,
+          "options": {
+            "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true },
+            "tooltip": { "mode": "multi" }
+          },
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+              "editorMode": "code",
+              "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(payment_provider_admission_wait_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "admission - {{outcome}}",
+              "range": true,
+              "refId": "A"
+            },
+            {
+              "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+              "editorMode": "code",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(payment_completion_queue_wait_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "completion queue",
+              "range": true,
+              "refId": "B"
+            }
+          ],
+          "title": "Payment provider admission and completion wait (p95)",
+          "type": "timeseries"
         }
       ],
       "title": "General",
